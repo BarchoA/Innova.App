@@ -1,0 +1,15 @@
+# Python (Backend)
+Backend/.env
+Backend/__pycache__/
+Backend/venv/
+Backend/dist/
+Backend/build/
+
+# React (Frontend)
+Frontend/node_modules/
+Frontend/dist/
+Frontend/.env
+
+# Sistema
+.DS_Store
+Thumbs.db

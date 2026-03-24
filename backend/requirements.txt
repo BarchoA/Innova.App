@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+supabase==1.2.0
+python-dotenv
+fpdf
+python-multipart
