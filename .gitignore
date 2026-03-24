@@ -1,15 +1,13 @@
-# Python (Backend)
-Backend/.env
-Backend/__pycache__/
-Backend/venv/
-Backend/dist/
-Backend/build/
+# Dependencias
+node_modules/
+venv/
+__pycache__/
+*.pyc
 
-# React (Frontend)
-Frontend/node_modules/
-Frontend/dist/
-Frontend/.env
+# Secretos (No subir a GitHub por seguridad)
+.env
+local_settings.py
 
-# Sistema
+# Archivos de sistema
 .DS_Store
-Thumbs.db
+dist/

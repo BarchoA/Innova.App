@@ -356,449 +356,462 @@ if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=3000)
 
     ###
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
-import { jsPDF } from "jspdf";
-import autoTable from "jspdf-autotable";
-import { ChevronLeft, ChevronRight, Calendar, AlertCircle, Clock, CalendarClock, CheckCircle2, X } from 'lucide-react';
+import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
+import { 
+  Plus, Search, Shield, CreditCard, Banknote, 
+  Edit, Trash2, X, Phone, EyeOff, Maximize2, FileText, 
+  Lock, HardHat, Eye, Paperclip, Download, UploadCloud
+} from 'lucide-react';
 
-import { API_URL, ESTADOS_LISTA } from './constants/config.js';
-import { colors } from './constants/colors.js';
-import { injectGlobalStyles } from './styles/globalStyles.js';
+import { API_URL } from './constants/config.js';
 import { styles } from './styles/componentStyles.js';
-
-import Navbar from './components/Navbar.jsx';
 import OrderForm from './components/OrderForm.jsx';
-import OrderItem from './components/OrderItem.jsx';
 import FinanceTable from './components/FinanceTable.jsx';
-import { AuthModal, EditModal } from './components/Modals.jsx';
 
-injectGlobalStyles();
+import './App.css'; 
+
+const KANBAN_COLUMNS = [
+  { id: 'APROBACION', label: 'POR APROBAR', color: '#f43f5e', status: 'Aprobación' },
+  { id: 'DISENO',     label: 'PRODUCCION',       color: '#38bdf8', status: 'Diseño' },
+  { id: 'PROD',       label: 'EMPAQUETADO',   color: '#f59e0b', status: 'En Producción' },
+  { id: 'LISTO',      label: 'ENVIADO', color: '#8b5cf6', status: 'Listo para Entrega' },
+  { id: 'ENTREGADO',  label: 'ENTREGADO',    color: '#22c55e', status: 'Finalizado' }
+];
 
 function App() {
-  const [rol, setRol] = useState('disenador'); 
-  const [showAuthModal, setShowAuthModal] = useState(false);
-  const [passInput, setPassInput] = useState("");
+  const [user, setUser] = useState(null);
+  const [credentials, setCredentials] = useState({ username: '', password: '' });
   const [tab, setTab] = useState('produccion');
   const [ordenes, setOrdenes] = useState([]);
   const [busqueda, setBusqueda] = useState("");
-  const [filtroEstado, setFiltroEstado] = useState([]); 
-  const [filtroFinanzas, setFiltroFinanzas] = useState("Todos");
-  const [paginaActual, setPaginaActual] = useState(1);
-  const ordenesPorPagina = 10;
+  const [showForm, setShowForm] = useState(false);
+  const [ocultas, setOcultas] = useState([]);
   
-  const [filtroTipoFinanzas, setFiltroTipoFinanzas] = useState(['Producción', 'Online']);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [ordenSeleccionada, setOrdenSeleccionada] = useState(null);
-  
-  const [editForm, setEditForm] = useState({ 
-    cliente: '', telefono: '', descripcion: '', 
-    servicio: '', necesita_envio: false, ciudad: '', es_online: false 
-  });
-  
-  const [form, setForm] = useState({ 
-    cliente:'', telefono:'', descripcion:'', total:'', abono_efectivo:'', abono_transferencia:'', fecha_entrega:'',
-    es_online: false, necesita_envio: false, ciudad: '', servicio: '' 
-  });
+  // Estados para archivos
+  const [showFilesModal, setShowFilesModal] = useState(false);
+  const [selectedOrden, setSelectedOrden] = useState(null);
+  const [uploading, setUploading] = useState(false);
 
-  useEffect(() => {
-    setForm(f => ({...f, es_online: tab === 'online'}));
-    setPaginaActual(1);
-    setFiltroEstado([]); 
-  }, [tab]);
+  const initialForm = { 
+    cliente: "", telefono: "", descripcion: "", total: 0, 
+    abono_efectivo: 0, abono_transferencia: 0, es_online: false,
+    servicio: "", necesita_envio: false, ciudad: ""
+  };
+  const [form, setForm] = useState(initialForm);
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await axios.post(`${API_URL}/login`, credentials);
+      setUser({ role: res.data.role });
+      setTab(res.data.role === 'admin' ? 'finanzas' : 'produccion');
+    } catch (e) { alert("Credenciales incorrectas."); }
+  };
 
   const cargarDatos = async () => {
     try {
-      const resO = await axios.get(`${API_URL}/ordenes/`); 
-      setOrdenes(resO.data);
-    } catch (e) { console.error(e); }
+      const res = await axios.get(`${API_URL}/ordenes`);
+      setOrdenes(res.data);
+    } catch (e) { console.error("Error al cargar datos", e); }
   };
 
-  useEffect(() => { cargarDatos(); }, [tab]);
+  useEffect(() => { if (user) cargarDatos(); }, [user]);
 
-  const abrirEdicion = (o) => {
-    setOrdenSeleccionada(o);
-    setEditForm({
-      cliente: o.cliente,
-      telefono: o.telefono,
-      descripcion: o.descripcion,
-      servicio: o.servicio || '',
-      necesita_envio: o.necesita_envio === 1 || o.necesita_envio === true,
-      ciudad: o.ciudad || '',
-      es_online: (o.es_online === true || o.es_online === 1 || o.es_online === "true")
-    });
-    setModalOpen(true);
-  };
+  // --- GESTIÓN DE ARCHIVOS ---
+  const handleUploadFiles = async (tipo, files) => {
+    if (!files.length) return;
+    setUploading(true);
+    const data = new FormData();
+    data.append("tipo", tipo);
+    Array.from(files).forEach(f => data.append("files", f));
 
-  const handleUpdateData = async () => {
     try {
-      const payload = { ...editForm, necesita_envio: editForm.necesita_envio ? 1 : 0 };
-      await axios.put(`${API_URL}/ordenes/${ordenSeleccionada.id}/update_data`, payload);
-      setModalOpen(false);
+      await axios.post(`${API_URL}/ordenes/${selectedOrden.id}/upload`, data);
+      await cargarDatos();
+      const res = await axios.get(`${API_URL}/ordenes`);
+      setSelectedOrden(res.data.find(o => o.id === selectedOrden.id));
+    } catch (e) { alert("Error al subir."); }
+    finally { setUploading(false); }
+  };
+
+  const handleDeleteFile = async (fileId) => {
+    if (!window.confirm("¿Eliminar este archivo permanentemente?")) return;
+    try {
+      await axios.delete(`${API_URL}/archivos/${fileId}`);
+      const res = await axios.get(`${API_URL}/ordenes`);
+      setSelectedOrden(res.data.find(o => o.id === selectedOrden.id));
       cargarDatos();
-    } catch (e) { 
-      console.error(e);
-      alert("Error al actualizar");
-    }
+    } catch (e) { alert("No se pudo eliminar."); }
   };
 
-  const generarComprobantePDF = (o) => {
-    const doc = new jsPDF();
-    const pageWidth = doc.internal.pageSize.getWidth();
-    const pageHeight = doc.internal.pageSize.getHeight();
-    const esOnline = (o.es_online === true || o.es_online === 1 || o.es_online === "true");
+  const onDragEnd = async (result) => {
+    if (user?.role === 'lector') return;
+    const { destination, source, draggableId } = result;
+    if (!destination || (destination.droppableId === source.droppableId && destination.index === source.index)) return;
 
-    // --- CABECERA ---
-    doc.setFillColor(15, 23, 42); 
-    doc.rect(0, 0, pageWidth, 50, 'F');
-    
-    doc.setTextColor(34, 211, 238); 
-    doc.setFontSize(28);
-    doc.setFont("helvetica", "bold");
-    doc.text("InnovaPixel", 20, 30);
-    
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "normal");
-    doc.text("AGENCIA CREATIVA & PUBLICIDAD", 20, 38);
+    const nuevaCol = KANBAN_COLUMNS.find(c => c.id === destination.droppableId);
+    const nuevoEstado = nuevaCol.status;
 
-    doc.setFontSize(24);
-    doc.text(`#${o.numero_orden}`, pageWidth - 20, 32, { align: "right" });
-
-    // --- INFO CLIENTE ---
-    doc.setTextColor(50, 50, 50);
-    doc.setFontSize(10);
-    doc.text("DATOS DEL CLIENTE / SERVICIO", 20, 65);
-    doc.setDrawColor(34, 211, 238);
-    doc.setLineWidth(1);
-    doc.line(20, 67, 90, 67);
-
-    doc.setFontSize(11);
-    doc.setTextColor(0, 0, 0);
-    doc.setFont("helvetica", "bold");
-    doc.text(`Cliente:`, 20, 75);
-    doc.setFont("helvetica", "normal");
-    doc.text(`${o.cliente}`, 50, 75);
-
-    doc.setFont("helvetica", "bold");
-    doc.text(`WhatsApp:`, 20, 82);
-    doc.setFont("helvetica", "normal");
-    doc.text(`${o.telefono}`, 50, 82);
-
-    doc.setFont("helvetica", "bold");
-    doc.text(`Fecha:`, 20, 89);
-    doc.setFont("helvetica", "normal");
-    doc.text(`${new Date(o.fecha).toLocaleDateString()}`, 50, 89);
-    
-    if (esOnline) {
-      doc.setFont("helvetica", "bold");
-      doc.text(`Servicio:`, 115, 75);
-      doc.setFont("helvetica", "normal");
-      doc.text(`${o.servicio}`, 145, 75);
-
-      doc.setFont("helvetica", "bold");
-      doc.text(`Destino:`, 115, 82);
-      doc.setFont("helvetica", "normal");
-      doc.text(`${o.necesita_envio ? o.ciudad : 'Retiro en Local'}`, 145, 82);
+    const nuevasOrdenes = Array.from(ordenes);
+    const ordenIndex = nuevasOrdenes.findIndex(o => o.id === parseInt(draggableId));
+    if (ordenIndex !== -1) {
+      nuevasOrdenes[ordenIndex].estado = nuevoEstado;
+      setOrdenes(nuevasOrdenes);
     }
 
-    // --- TABLA CENTRAL (CORREGIDA) ---
-    autoTable(doc, {
-      startY: 100,
-      head: [['DESCRIPCIÓN DEL TRABAJO', 'SUBTOTAL']],
-      body: [[o.descripcion, `$ ${o.total.toFixed(2)}` ]], // Espacio entre $ y el número
-      headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold', halign: 'center' },
-      bodyStyles: { fontSize: 11, cellPadding: 8, textColor: [30, 30, 30] },
-      columnStyles: { 
-        0: { cellWidth: 130 }, // Reducimos un poco la descripción
-        1: { cellWidth: 45, halign: 'right', fontStyle: 'bold' } // Aumentamos a 45 para que entre en una línea
-      },
-      theme: 'grid'
-    });
-
-    // --- BLOQUE DE TOTALES (INFERIOR) ---
-    const totalBoxY = pageHeight - 90; 
-    const labelX = 120;
-    const valueX = pageWidth - 20;
-
-    doc.setFillColor(248, 250, 252);
-    doc.roundedRect(110, totalBoxY - 8, 85, 45, 3, 3, 'F');
-
-    doc.setFontSize(13);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(15, 23, 42);
-    doc.text("TOTAL PEDIDO:", labelX, totalBoxY);
-    doc.setTextColor(34, 211, 238);
-    doc.text(`$ ${o.total.toFixed(2)}`, valueX, totalBoxY, { align: "right" });
-
-    doc.setFontSize(11);
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(100, 100, 100);
-    doc.text("Abono Efectivo:", labelX, totalBoxY + 10);
-    doc.setTextColor(22, 163, 74);
-    doc.text(`$ ${(o.abono_efectivo || 0).toFixed(2)}`, valueX, totalBoxY + 10, { align: "right" });
-
-    doc.setTextColor(100, 100, 100);
-    doc.text("Abono Transferencia:", labelX, totalBoxY + 18);
-    doc.setTextColor(22, 163, 74);
-    doc.text(`$ ${(o.abono_transferencia || 0).toFixed(2)}`, valueX, totalBoxY + 18, { align: "right" });
-
-    doc.setDrawColor(220, 220, 220);
-    doc.line(115, totalBoxY + 22, valueX, totalBoxY + 22);
-
-    doc.setFontSize(14);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(15, 23, 42);
-    doc.text("SALDO PENDIENTE:", labelX, totalBoxY + 30);
-    const colorSaldo = o.saldo_pendiente > 0 ? [249, 115, 22] : [22, 163, 74];
-    doc.setTextColor(colorSaldo[0], colorSaldo[1], colorSaldo[2]);
-    doc.text(`$ ${o.saldo_pendiente.toFixed(2)}`, valueX, totalBoxY + 30, { align: "right" });
-
-    // --- NOTA DE RESPALDO ---
-    doc.setFontSize(10);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(15, 23, 42);
-    doc.text("NOTA IMPORTANTE:", 20, pageHeight - 50);
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(70, 70, 70);
-    doc.text("Este documento sirve como respaldo de su orden y abonos realizados.", 20, pageHeight - 44);
-    doc.text("Por favor, conserve este comprobante para retirar su pedido.", 20, pageHeight - 39);
-
-    // --- FOOTER ---
-    doc.setFillColor(15, 23, 42);
-    doc.rect(0, pageHeight - 25, pageWidth, 25, 'F');
-    
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(9);
-    doc.setFont("helvetica", "bold");
-    doc.text("InnovaPixel - Agencia Creativa", pageWidth / 2, pageHeight - 15, { align: "center" });
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(180, 180, 180);
-    doc.text("Quito, Ecuador | WhatsApp: +593 9X XXX XXXX | @innovapixel.ec", pageWidth / 2, pageHeight - 10, { align: "center" });
-
-    doc.save(`InnovaPixel_Orden_${o.numero_orden}.pdf`);
+    try {
+      await axios.put(`${API_URL}/ordenes/${draggableId}/update_status`, { nuevo_estado: nuevoEstado });
+    } catch (e) { cargarDatos(); }
   };
 
-  const confirmarPassword = () => {
-    if (passInput === "alicia1966") {
-      setRol('admin'); setShowAuthModal(false); setPassInput("");
-    } else { alert("Contraseña incorrecta"); }
+  const handleDescargarPDF = async (id, numero_orden) => {
+    try {
+      const res = await axios.get(`${API_URL}/ordenes/${id}/pdf`, { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `${numero_orden}.pdf`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } catch (e) { alert("Error al generar PDF."); }
   };
 
-  const getStateColor = (estado) => {
-    switch(estado) {
-      case 'Diseño': return colors.info;
-      case 'Esperando Aprobación': return colors.warning;
-      case 'Aprobado': return colors.success;
-      case 'En Producción': return colors.warning;
-      case 'Finalizado': return colors.innova;
-      case 'Entregado': return colors.deliveryOk;
-      case 'Anulado': return colors.danger;
-      default: return colors.border;
-    }
-  };
-
-  const getCountByEstado = (est) => {
-    return ordenes.filter(o => {
-      const esOnlineReal = (o.es_online === true || o.es_online === 1 || o.es_online === "true");
-      if (tab === 'online' && !esOnlineReal) return false;
-      if (tab === 'produccion' && esOnlineReal) return false;
-      return o.estado === est;
-    }).length;
-  };
-
-  const toggleFiltroEstado = (est) => {
-    setPaginaActual(1);
-    if (est === "Todos") { setFiltroEstado([]); return; }
-    if (filtroEstado.includes(est)) {
-      setFiltroEstado(filtroEstado.filter(f => f !== est));
-    } else {
-      setFiltroEstado([...filtroEstado, est]);
-    }
-  };
-
-  const getEntregaStatus = (fechaEntrega, estado) => {
-    if (!fechaEntrega) return { label: "Sin fecha", color: colors.muted, icon: <Calendar size={12}/> };
-    if (estado === 'Entregado') return { label: "Entregado", color: colors.deliveryOk, icon: <CheckCircle2 size={12}/> };
-    if (estado === 'Anulado') return { label: "Cancelado", color: colors.muted, icon: <X size={12}/> };
-    const [year, month, day] = fechaEntrega.split('-').map(Number);
-    const entrega = new Date(year, month - 1, day);
-    const hoy = new Date();
-    hoy.setHours(0,0,0,0); entrega.setHours(0,0,0,0);
-    const diffDays = Math.round((entrega.getTime() - hoy.getTime()) / (1000 * 60 * 60 * 24));
-    if (diffDays < 0) return { label: `Atrasado ${Math.abs(diffDays)}d`, color: colors.danger, icon: <AlertCircle size={12}/> };
-    if (diffDays === 0) return { label: "¡HOY!", color: colors.warning, icon: <Clock size={12}/> };
-    if (diffDays === 1) return { label: "Mañana", color: colors.pixel, icon: <CalendarClock size={12}/> };
-    return { label: `En ${diffDays} días`, color: colors.muted, icon: <Calendar size={12}/> };
-  };
-
-  const updateEstado = async (id, nuevo) => {
-    await axios.put(`${API_URL}/ordenes/${id}/estado`, { nuevo_estado: nuevo });
-    cargarDatos();
-  };
-
-  const retrocederEstado = (o) => {
-    const flujo = ['Diseño', 'Esperando Aprobación', 'Aprobado', 'En Producción', 'Finalizado', 'Entregado'];
-    const idx = flujo.indexOf(o.estado);
-    if (idx > 0) updateEstado(o.id, flujo[idx - 1]);
-  };
-
-  const enviarWA = (o, tipo) => {
-    const eParty = String.fromCodePoint(0x1F389);
-    const eSparkles = String.fromCodePoint(0x2728);
-    const eMoney = String.fromCodePoint(0x1F4B0);
-    const eTruck = String.fromCodePoint(0x1F69A);
-    const eHeart = String.fromCodePoint(0x1F499);
-    const ePalette = String.fromCodePoint(0x1F3A8);
-    const eRocket = String.fromCodePoint(0x1F680);
-
-    let mensajeRaw = "";
-    if (tipo === 'diseno') {
-      mensajeRaw = `${ePalette} *¡Tu diseño está listo!* \n\nHola *${o.cliente}*, revisa la propuesta para la orden *#${o.numero_orden}* ${eSparkles}. Una vez aprobado, pasamos a producción ${eRocket}.`;
-    } else {
-      mensajeRaw = `${eParty} *¡Buenas noticias!* \n\nHola *${o.cliente}*, tu pedido *#${o.numero_orden}* está listo ${eSparkles}. \n\n${eMoney} *Saldo pendiente:* $${o.saldo_pendiente.toFixed(2)} \n\n*¡Gracias por confiar en InnovaPixel! ${eHeart}*`;
-    }
-
-    const telefonoLimpio = String(o.telefono).replace(/\D/g, '');
-    const mensajeCodificado = encodeURIComponent(mensajeRaw);
-    const url = `https://api.whatsapp.com/send?phone=${telefonoLimpio}&text=${mensajeCodificado}`;
-    
-    // 1. Abrimos la pestaña
-    const win = window.open(url, '_blank');
-
-    // 2. Lógica de cierre forzado
-    if (win) {
-      setTimeout(() => {
-        if (!win.closed) {
-          // TRUCO FINAL: Redirigimos a 'about:blank' antes de cerrar
-          // Esto limpia cualquier proceso pendiente y permite el close()
-          try {
-            win.location.href = "about:blank"; 
-            setTimeout(() => {
-              win.close();
-            }, 100);
-          } catch (e) {
-            console.warn("Fallo el autocierre");
-          }
+  const handleGuardar = async (datosForm) => {
+    try {
+      if (datosForm.id) {
+        await axios.put(`${API_URL}/ordenes/${datosForm.id}/update_data`, datosForm);
+      } else {
+        const res = await axios.post(`${API_URL}/ordenes`, datosForm);
+        if (res.data && window.confirm("¿Descargar comprobante?")) {
+          handleDescargarPDF(res.data.id, res.data.numero_orden);
         }
-      }, 4000); // Subimos a 4 segundos para estar 100% seguros
-    }
-
-    // Actualización de estados
-    if (tipo === 'diseno') {
-      updateEstado(o.id, 'Esperando Aprobación');
-    } else if (o.estado === 'En Producción') {
-      updateEstado(o.id, 'Finalizado');
-    }
+      }
+      cargarDatos();
+      setShowForm(false);
+    } catch (e) { alert("Error al guardar."); }
   };
 
-  const liquidarPago = async (o, metodo) => {
-    if (window.confirm(`¿Cobrar saldo mediante ${metodo}?`)) {
-      await axios.put(`${API_URL}/ordenes/${o.id}/pagar_saldo`, { metodo });
+  const handlePagarRapido = async (id, metodo) => {
+    try {
+      await axios.put(`${API_URL}/ordenes/${id}/pagar_saldo`, { metodo });
+      cargarDatos();
+    } catch (e) { alert("Error en el pago."); }
+  };
+
+  const handleEliminar = async (id) => {
+    if (window.confirm("¿Anular definitivamente?")) {
+      await axios.delete(`${API_URL}/ordenes/${id}`);
       cargarDatos();
     }
   };
 
-  const anularOrden = async (o) => {
-    if (window.confirm(`¿Anular orden #${o.numero_orden}?`)) updateEstado(o.id, 'Anulado');
-  };
+  const toggleOcultar = (id) => setOcultas(p => p.includes(id) ? p.filter(i => i !== id) : [...p, id]);
+  const abrirEditar = (orden) => { setForm({ ...initialForm, ...orden }); setShowForm(true); };
 
-  const guardarNotaRapida = async (id, nota) => {
-    await axios.put(`${API_URL}/ordenes/${id}/notas`, { notas: nota });
-    cargarDatos();
-  };
-
-  const balanceDinamico = {
-    efectivo: ordenes.filter(o => o.estado !== 'Anulado' && filtroTipoFinanzas.includes((o.es_online === true || o.es_online === 1 || o.es_online === "true") ? 'Online' : 'Producción')).reduce((acc, o) => acc + (o.abono_efectivo || 0), 0),
-    bancos: ordenes.filter(o => o.estado !== 'Anulado' && filtroTipoFinanzas.includes((o.es_online === true || o.es_online === 1 || o.es_online === "true") ? 'Online' : 'Producción')).reduce((acc, o) => acc + (o.abono_transferencia || 0), 0),
-    por_cobrar: ordenes.filter(o => o.estado !== 'Anulado' && filtroTipoFinanzas.includes((o.es_online === true || o.es_online === 1 || o.es_online === "true") ? 'Online' : 'Producción')).reduce((acc, o) => acc + (o.saldo_pendiente || 0), 0)
-  };
-
-  const getTopClientesDinamico = () => {
-    const clientesMap = {};
-    ordenes.filter(o => o.estado !== 'Anulado' && filtroTipoFinanzas.includes((o.es_online === true || o.es_online === 1 || o.es_online === "true") ? 'Online' : 'Producción')).forEach(o => {
-      clientesMap[o.cliente] = (clientesMap[o.cliente] || 0) + o.total;
+  const filtradas = useMemo(() => {
+    return ordenes.filter(o => {
+      const b = busqueda.toLowerCase();
+      const match = (o.cliente || "").toLowerCase().includes(b) || String(o.numero_orden).includes(b) || (o.descripcion || "").toLowerCase().includes(b);
+      if (tab === 'finanzas') return match;
+      return match && (tab === 'online' ? o.es_online : !o.es_online);
     });
-    return Object.keys(clientesMap).map(name => ({ name, total: clientesMap[name] })).sort((a,b)=>b.total-a.total).slice(0,5);
-  };
+  }, [ordenes, busqueda, tab]);
 
-  const filtradasProduccion = ordenes.filter(o => {
-    const matchB = o.cliente.toLowerCase().includes(busqueda.toLowerCase()) || String(o.numero_orden).includes(busqueda);
-    const matchE = filtroEstado.length === 0 || filtroEstado.includes(o.estado);
-    const esOnlineReal = (o.es_online === true || o.es_online === 1 || o.es_online === "true");
-    if (tab === 'online') return matchB && matchE && esOnlineReal;
-    if (tab === 'produccion') return matchB && matchE && !esOnlineReal;
-    return false;
-  });
-
-  const filtradasFinanzas = ordenes.filter(o => {
-    if (o.estado === 'Anulado') return false;
-    const matchB = o.cliente.toLowerCase().includes(busqueda.toLowerCase()) || String(o.numero_orden).includes(busqueda);
-    const esOnlineReal = (o.es_online === true || o.es_online === 1 || o.es_online === "true");
-    const tipoLabel = esOnlineReal ? 'Online' : 'Producción';
-    if (!filtroTipoFinanzas.includes(tipoLabel) || !matchB) return false;
-    if (filtroFinanzas === "Efectivo") return o.abono_efectivo > 0;
-    if (filtroFinanzas === "Transferencia") return o.abono_transferencia > 0;
-    if (filtroFinanzas === "Pendiente") return o.saldo_pendiente > 0;
-    return true;
-  });
-
-  const paginadas = (tab === 'finanzas' ? filtradasFinanzas : filtradasProduccion).slice((paginaActual - 1) * ordenesPorPagina, paginaActual * ordenesPorPagina);
-  const totalPaginas = Math.ceil((tab === 'finanzas' ? filtradasFinanzas : filtradasProduccion).length / ordenesPorPagina);
+  if (!user) {
+    return (
+      <div style={{ display: 'flex', height: '100vh', justifyContent: 'center', alignItems: 'center', backgroundColor: '#0f172a' }}>
+        <form onSubmit={handleLogin} style={{ backgroundColor: '#1e293b', padding: '40px', borderRadius: '12px', width: '350px', display: 'flex', flexDirection: 'column', gap: '20px', border: '1px solid #334155' }}>
+          <h2 style={{ color: 'white', textAlign: 'center' }}>Innova<span style={{color:'#38bdf8'}}>Pixel</span></h2>
+          <div style={{ display: 'flex', alignItems: 'center', backgroundColor: '#0f172a', padding: '10px 15px', borderRadius: '8px' }}>
+            <Lock size={18} color="#94a3b8" />
+            <input required type="text" placeholder="Usuario" style={{ background: 'transparent', border: 'none', color: 'white', marginLeft: '10px', outline: 'none', width: '100%' }} onChange={e => setCredentials({...credentials, username: e.target.value})} />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', backgroundColor: '#0f172a', padding: '10px 15px', borderRadius: '8px' }}>
+            <Lock size={18} color="#94a3b8" />
+            <input required type="password" placeholder="Contraseña" style={{ background: 'transparent', border: 'none', color: 'white', marginLeft: '10px', outline: 'none', width: '100%' }} onChange={e => setCredentials({...credentials, password: e.target.value})} />
+          </div>
+          <button type="submit" style={{ backgroundColor: '#38bdf8', color: 'white', border: 'none', padding: '12px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>INICIAR SESIÓN</button>
+        </form>
+      </div>
+    );
+  }
 
   return (
-    <div className="app-viewport">
-      <div className="main-content-wrapper">
-        <Navbar rol={rol} setRol={setRol} tab={tab} setTab={setTab} setBusqueda={setBusqueda} setPaginaActual={setPaginaActual} intentarAccesoAdmin={()=>setShowAuthModal(true)} />
-
-        {tab === 'finanzas' ? (
-          <FinanceTable balance={balanceDinamico} getTopClientes={getTopClientesDinamico} filtroFinanzas={filtroFinanzas} setFiltroFinanzas={setFiltroFinanzas} paginadas={paginadas} paginaActual={paginaActual} setPaginaActual={setPaginaActual} totalPaginas={totalPaginas} filtroTipoFinanzas={filtroTipoFinanzas} setFiltroTipoFinanzas={setFiltroTipoFinanzas} />
-        ) : (
-          <div style={styles.contentLayout}>
-            <OrderForm 
-  form={form} 
-  setForm={setForm} 
-  setOrdenSeleccionada={setOrdenSeleccionada} // <--- FALTA ESTA LÍNEA
-  handleGuardar={async(e)=>{
-    e.preventDefault(); 
-    await axios.post(`${API_URL}/ordenes/`, {...form, es_online: tab==='online'}); 
-    cargarDatos();
-  }} 
-/>
-            <main style={styles.mainTable}>
-              <div style={{marginBottom:'15px'}}>
-                <div style={{...styles.filterRow, padding:'10px', gap:'10px'}}>
-                  <button onClick={()=>toggleFiltroEstado("Todos")} style={{...styles.filterEstadoBtn, background: filtroEstado.length === 0 ? colors.innova : colors.card, border:`1px solid ${colors.innova}`}}>
-                    Todos <span style={styles.filterBadge}>{filtradasProduccion.length}</span>
-                  </button>
-                  {ESTADOS_LISTA.map(est=>{
-                    const color = getStateColor(est);
-                    const activo = filtroEstado.includes(est);
-                    return (
-                      <button key={est} onClick={()=>toggleFiltroEstado(est)} style={{...styles.filterEstadoBtn, background: activo ? color : colors.card, border:`1px solid ${color}`}}>
-                        {est} <span style={{...styles.filterBadge, background: activo ? 'rgba(0,0,0,0.3)' : color}}>{getCountByEstado(est)}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {paginadas.map(o => (
-                <OrderItem key={o.id} o={o} rol={rol} cargarDatos={cargarDatos} getStateColor={getStateColor} getEntregaStatus={getEntregaStatus} generarComprobantePDF={generarComprobantePDF} updateEstado={updateEstado} retrocederEstado={retrocederEstado} enviarWA={enviarWA} liquidarPago={liquidarPago} anularOrden={anularOrden} guardarNotaRapida={guardarNotaRapida} abrirEdicion={abrirEdicion} />
-              ))}
-              <div style={styles.pagination}>
-                <button disabled={paginaActual === 1} onClick={()=>setPaginaActual(p=>p-1)} style={styles.pageBtn}><ChevronLeft size={16}/></button>
-                <span>Página {paginaActual} de {totalPaginas || 1}</span>
-                <button disabled={paginaActual >= totalPaginas} onClick={()=>setPaginaActual(p=>p+1)} style={styles.pageBtn}><ChevronRight size={16}/></button>
-              </div>
-            </main>
+    <div className="app-shell">
+      {showForm && user.role === 'admin' && (
+        <div className="form-overlay">
+          <div className="form-modal-content">
+            <div className="form-modal-header">
+              <h3>{form.id ? 'MODIFICAR' : 'NUEVA'} ORDEN</h3>
+              <button onClick={() => setShowForm(false)}><X size={20}/></button>
+            </div>
+            <OrderForm form={form} setForm={setForm} handleGuardar={handleGuardar} />
           </div>
-        )}
+        </div>
+      )}
 
-        <AuthModal showAuthModal={showAuthModal} passInput={passInput} setPassInput={setPassInput} setShowAuthModal={setShowAuthModal} confirmarPassword={confirmarPassword} />
-        <EditModal modalOpen={modalOpen} setModalOpen={setModalOpen} editForm={editForm} setEditForm={setEditForm} handleUpdateData={handleUpdateData} />
+      {showFilesModal && selectedOrden && (
+        <div className="form-overlay">
+          <div className="form-modal-content files-modal">
+            <div className="form-modal-header">
+              <h3>Archivos #{selectedOrden.numero_orden}</h3>
+              <button onClick={() => setShowFilesModal(false)}><X size={20}/></button>
+            </div>
+            <div className="files-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '15px', padding: '20px' }}>
+              {['DISEÑO', 'PDF', 'GUIA'].map(tipo => (
+                <div key={tipo} className="file-section" style={{ backgroundColor: '#0f172a', padding: '15px', borderRadius: '8px' }}>
+                  <h4 style={{ color: 'white', marginBottom: '10px', fontSize: '13px', borderBottom: '1px solid #334155', paddingBottom: '5px' }}>{tipo}</h4>
+                  
+                  {user.role === 'admin' && (
+                    <label className="upload-label" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#38bdf8', cursor: 'pointer', fontSize: '12px', marginBottom: '10px' }}>
+                      <UploadCloud size={16}/> Subir
+                      <input type="file" multiple hidden onChange={(e) => handleUploadFiles(tipo, e.target.files)} />
+                    </label>
+                  )}
+
+                  <div className="files-list">
+                    {selectedOrden.archivos?.filter(a => a.tipo === tipo).map(file => (
+                      <div key={file.id} style={{ display: 'flex', justifyContent: 'space-between', color: '#94a3b8', fontSize: '11px', marginBottom: '5px', background: '#1e293b', padding: '5px', borderRadius: '4px', alignItems: 'center' }}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '65%' }} title={file.nombre}>{file.nombre}</span>
+                        <div style={{ display:'flex', gap:'5px' }}>
+                          <a href={`${API_URL}${file.url}`} target="_blank" rel="noreferrer" style={{ color: '#38bdf8' }}><Download size={14}/></a>
+                          {user.role === 'admin' && (
+                            <button onClick={() => handleDeleteFile(file.id)} style={{ background:'transparent', border:'none', color:'#ef4444', cursor:'pointer', padding:0 }}><Trash2 size={14}/></button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {uploading && <p style={{ color: '#38bdf8', textAlign: 'center', paddingBottom: '10px', fontSize:'12px' }}>Procesando...</p>}
+          </div>
+        </div>
+      )}
+
+      <nav style={{
+  ...styles.navbar, 
+  display: 'flex', 
+  justifyContent: 'space-between', 
+  alignItems: 'center', 
+  padding: '10px 25px', 
+  background: 'white', 
+  borderBottom: '1px solid #e2e8f0'
+}}>
+  {/* SECCIÓN IZQUIERDA: LOGO Y NUEVA ORDEN */}
+  <div style={{display:'flex', alignItems:'center', gap:'20px'}}>
+    <div style={{...styles.logo, fontSize: '22px', fontWeight: 'bold'}}>
+      Innova<span style={{color:'#38bdf8'}}>Pixel</span>
+    </div>
+    
+    {user.role === 'admin' && (
+      <button 
+        style={{
+          ...styles.menuActive, 
+          display: 'flex', 
+          alignItems: 'center', 
+          gap: '8px', 
+          background: '#22c55e', 
+          padding: '8px 16px', 
+          borderRadius: '8px',
+          color: 'white',
+          border: 'none',
+          fontWeight: 'bold',
+          cursor: 'pointer'
+        }} 
+        onClick={() => { setForm(initialForm); setShowForm(true); }}
+      >
+        <Plus size={18}/> NUEVA ORDEN
+      </button>
+    )}
+  </div>
+
+  {/* SECCIÓN CENTRAL: BÚSQUEDA Y NAVEGACIÓN (ORDENES / FINANZAS) */}
+  <div style={{display:'flex', alignItems:'center', gap:'20px'}}>
+    <div style={{...styles.searchBox, display: 'flex', alignItems: 'center', background: '#f8fafc', padding: '6px 12px', borderRadius: '8px', border: '1px solid #e2e8f0'}}>
+      <Search size={16} color="#94a3b8" />
+      <input 
+        style={{...styles.searchInput, border: 'none', background: 'transparent', marginLeft: '8px', outline: 'none', width: '200px'}} 
+        placeholder="Buscar cliente o #..." 
+        value={busqueda} 
+        onChange={(e) => setBusqueda(e.target.value)} 
+      />
+    </div>
+
+    {/* BOTONES TIPO PILLS */}
+    <div style={{
+      display: 'flex', 
+      background: '#f1f5f9', 
+      padding: '4px', 
+      borderRadius: '10px', 
+      gap: '4px'
+    }}>
+      <button 
+        onClick={() => setTab('produccion')}
+        style={{
+          padding: '8px 20px',
+          borderRadius: '8px',
+          border: 'none',
+          fontSize: '13px',
+          fontWeight: 'bold',
+          cursor: 'pointer',
+          transition: 'all 0.2s',
+          background: tab === 'produccion' ? '#38bdf8' : 'transparent',
+          color: tab === 'produccion' ? 'white' : '#64748b',
+          boxShadow: tab === 'produccion' ? '0 2px 4px rgba(0,0,0,0.1)' : 'none'
+        }}
+      >
+        ORDENES
+      </button>
+
+      {user.role === 'admin' && (
+        <button 
+          onClick={() => setTab('finanzas')}
+          style={{
+            padding: '8px 20px',
+            borderRadius: '8px',
+            border: 'none',
+            fontSize: '13px',
+            fontWeight: 'bold',
+            cursor: 'pointer',
+            transition: 'all 0.2s',
+            background: tab === 'finanzas' ? '#38bdf8' : 'transparent',
+            color: tab === 'finanzas' ? 'white' : '#64748b',
+            boxShadow: tab === 'finanzas' ? '0 2px 4px rgba(0,0,0,0.1)' : 'none'
+          }}
+        >
+          FINANZAS
+        </button>
+      )}
+    </div>
+  </div>
+
+  {/* SECCIÓN DERECHA: INFO DE ROL Y SALIDA */}
+  <div style={{display:'flex', alignItems:'center', gap:'12px'}}>
+    <div style={{
+      display: 'flex',
+      alignItems: 'center',
+      gap: '6px',
+      padding: '6px 12px',
+      borderRadius: '8px',
+      border: '2px solid',
+      borderColor: user.role === 'admin' ? '#ef4444' : '#22c55e',
+      background: 'white',
+      color: '#000000', // TEXTO NEGRO
+      fontWeight: '900', // MÁXIMA NEGRITA
+      fontSize: '12px',
+      cursor: 'default',
+      letterSpacing: '0.5px'
+    }}>
+       {user.role === 'admin' ? <Shield size={14} color="#ef4444"/> : <HardHat size={14} color="#22c55e"/>} 
+       {user.role.toUpperCase()}
+    </div>
+    
+    <button 
+      style={{
+        padding: '6px 12px',
+        borderRadius: '8px',
+        border: '1px solid #cbd5e1',
+        background: 'white',
+        color: '#64748b',
+        fontSize: '12px',
+        fontWeight: 'bold',
+        cursor: 'pointer',
+        transition: 'all 0.2s'
+      }} 
+      onMouseOver={(e) => e.target.style.background = '#fef2f2'}
+      onMouseOut={(e) => e.target.style.background = 'white'}
+      onClick={() => setUser(null)}
+    >
+      SALIR
+    </button>
+  </div>
+</nav>
+
+      <div className="workspace">
+        {tab === 'finanzas' && user.role === 'admin' ? (
+          <div style={{padding: '20px', width: '100%'}}><FinanceTable ordenes={filtradas} /></div>
+        ) : (
+          <DragDropContext onDragEnd={onDragEnd}>
+            <div className="kanban-grid-modern">
+              {KANBAN_COLUMNS.filter(col => user.role === 'admin' || col.status !== 'Aprobación').map(col => {
+                const ordenesCol = filtradas.filter(o => o.estado === col.status);
+                const visibles = ordenesCol.filter(o => !ocultas.includes(o.id));
+                const listOcultas = ordenesCol.filter(o => ocultas.includes(o.id));
+
+                return (
+                  <Droppable droppableId={col.id} key={col.id}>
+                    {(provided, snapshot) => (
+                      <div {...provided.droppableProps} ref={provided.innerRef} className={`kanban-col ${snapshot.isDraggingOver ? 'dragging-over' : ''}`}>
+                        <div className="col-header" style={{ borderBottom: `3px solid ${col.color}` }}>
+                          <h3>{col.label}</h3>
+                          <span className="count">{ordenesCol.length}</span>
+                        </div>
+
+                        {listOcultas.length > 0 && (
+                          <div className="hidden-row">
+                            {listOcultas.map(o => (
+                              <div key={o.id} className="mini-badge-large" onClick={() => toggleOcultar(o.id)}><Maximize2 size={12}/> <strong>#{o.numero_orden}</strong></div>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="col-content-scroll">
+                          {visibles.map((o, index) => (
+                            <Draggable key={o.id} draggableId={String(o.id)} index={index} isDragDisabled={user.role === 'lector'}>
+                              {(provided, snapshot) => (
+                                <div ref={provided.innerRef} {...provided.draggableProps} {...provided.dragHandleProps} className={`card-mini-horizontal ${snapshot.isDragging ? 'dragging' : ''}`}>
+                                  <div className="card-header-top">
+                                    <span style={{ color: col.color, fontWeight:'900', fontSize:'13px' }}>#{o.numero_orden}</span>
+                                    <div className="action-group">
+                                      <button onClick={() => {setSelectedOrden(o); setShowFilesModal(true);}} title="Archivos" style={{background:'transparent', border:'none', cursor:'pointer'}}>
+                                        <Paperclip size={15} color={o.archivos?.length > 0 ? '#38bdf8' : '#94a3b8'}/>
+                                      </button>
+                                      <button onClick={() => toggleOcultar(o.id)} style={{background:'transparent', border:'none', cursor:'pointer', color:'#94a3b8'}}><EyeOff size={15}/></button>
+                                      <a href={`https://wa.me/593${o.telefono.replace(/\D/g, '').replace(/^0/, '')}`} target="_blank" rel="noreferrer" className="ws-btn" style={{color:'#22c55e', textDecoration:'none', fontWeight:'bold', fontSize:'12px'}}>WS</a>
+                                    </div>
+                                  </div>
+                                  
+                                  <div className="card-body-compact" onClick={() => user.role === 'admin' && abrirEditar(o)} style={{cursor: user.role === 'admin' ? 'pointer' : 'default'}}>
+                                    <p className="desc-truncated">{o.descripcion}</p>
+                                    <h4 className="client-name">{o.cliente}</h4>
+                                    <div className={`fin-row ${o.saldo_pendiente > 0 ? 'debt' : 'paid'}`}>
+                                      <span className="label">SALDO</span>
+                                      <span className="val">${o.saldo_pendiente.toFixed(2)}</span>
+                                    </div>
+                                  </div>
+
+                                  <div className="card-footer-actions">
+                                    <button onClick={() => handleDescargarPDF(o.id, o.numero_orden)} style={{...styles.btnPay, color:'#a855f7'}} title="PDF Orden"><FileText size={14}/></button>
+                                    {user.role === 'admin' && (
+                                      <>
+                                        <button onClick={() => handlePagarRapido(o.id, 'efectivo')} disabled={o.saldo_pendiente <= 0} style={styles.btnPay} title="Pagar Efectivo"><Banknote size={14}/> Efe</button>
+                                        <button onClick={() => handlePagarRapido(o.id, 'transferencia')} disabled={o.saldo_pendiente <= 0} style={styles.btnPay} title="Pagar Transferencia"><CreditCard size={14}/> Tra</button>
+                                        <button onClick={() => handleEliminar(o.id)} style={{...styles.btnPay, color:'#ef4444'}} title="Eliminar"><Trash2 size={14}/></button>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </Draggable>
+                          ))}
+                          {provided.placeholder}
+                        </div>
+                      </div>
+                    )}
+                  </Droppable>
+                );
+              })}
+            </div>
+          </DragDropContext>
+        )}
       </div>
     </div>
   );
 }
+
 export default App;

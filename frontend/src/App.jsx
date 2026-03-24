@@ -37,10 +37,17 @@ function App() {
   const [uploading, setUploading] = useState(false);
 
   const initialForm = { 
-    cliente: "", telefono: "", descripcion: "", total: 0, 
-    abono_efectivo: 0, abono_transferencia: 0, es_online: false,
-    servicio: "", necesita_envio: false, ciudad: ""
-  };
+  cliente: "", 
+  telefono: "", 
+  descripcion: "", 
+  total: 0, 
+  abono_efectivo: 0, 
+  abono_transferencia: 0, 
+  es_online: false,
+  servicio: "GENERAL", // Asegúrate de que no esté vacío
+  necesita_envio: false, 
+  ciudad: "QUITO"      // Pon un valor por defecto
+};
   const [form, setForm] = useState(initialForm);
 
   const handleLogin = async (e) => {
@@ -71,9 +78,10 @@ function App() {
 
     try {
       await axios.post(`${API_URL}/ordenes/${selectedOrden.id}/upload`, data);
-      await cargarDatos();
       const res = await axios.get(`${API_URL}/ordenes`);
-      setSelectedOrden(res.data.find(o => o.id === selectedOrden.id));
+      const ordenActualizada = res.data.find(o => o.id === selectedOrden.id);
+      setSelectedOrden(ordenActualizada);
+      setOrdenes(res.data);
     } catch (e) { alert("Error al subir."); }
     finally { setUploading(false); }
   };
@@ -84,71 +92,137 @@ function App() {
       await axios.delete(`${API_URL}/archivos/${fileId}`);
       const res = await axios.get(`${API_URL}/ordenes`);
       setSelectedOrden(res.data.find(o => o.id === selectedOrden.id));
-      cargarDatos();
+      setOrdenes(res.data);
     } catch (e) { alert("No se pudo eliminar."); }
   };
 
   const onDragEnd = async (result) => {
-    if (user?.role === 'lector') return;
-    const { destination, source, draggableId } = result;
-    if (!destination || (destination.droppableId === source.droppableId && destination.index === source.index)) return;
+  if (user?.role === 'lector') return;
+  const { destination, source, draggableId } = result;
+  if (!destination || (destination.droppableId === source.droppableId && destination.index === source.index)) return;
 
-    const nuevaCol = KANBAN_COLUMNS.find(c => c.id === destination.droppableId);
-    const nuevoEstado = nuevaCol.status;
+  const nuevaCol = KANBAN_COLUMNS.find(c => c.id === destination.droppableId);
+  const nuevoEstado = nuevaCol.status;
 
-    const nuevasOrdenes = Array.from(ordenes);
-    const ordenIndex = nuevasOrdenes.findIndex(o => o.id === parseInt(draggableId));
-    if (ordenIndex !== -1) {
-      nuevasOrdenes[ordenIndex].estado = nuevoEstado;
-      setOrdenes(nuevasOrdenes);
+  // Actualización visual inmediata
+  const nuevasOrdenes = Array.from(ordenes);
+  // Convertimos draggableId a número para encontrar la orden
+  const ordenIndex = nuevasOrdenes.findIndex(o => String(o.id) === String(draggableId));
+  
+  if (ordenIndex !== -1) {
+    nuevasOrdenes[ordenIndex].estado = nuevoEstado;
+    setOrdenes(nuevasOrdenes);
+  }
+
+  try {
+    // Enviamos el ID tal cual a la API
+    await axios.put(`${API_URL}/ordenes/${draggableId}/update_status`, { nuevo_estado: nuevoEstado });
+  } catch (e) {
+    console.error("Error al mover:", e);
+    cargarDatos(); // Revertir si falla
+  }
+};
+
+  const handleDescargarPDF = async (id, numero_orden) => {
+    if (!id) {
+        alert("Error: No se encontró el ID de la orden.");
+        return;
     }
 
     try {
-      await axios.put(`${API_URL}/ordenes/${draggableId}/update_status`, { nuevo_estado: nuevoEstado });
-    } catch (e) { cargarDatos(); }
-  };
+      // Usamos la URL completa para evitar errores de ruta relativa
+      const res = await axios.get(`${API_URL}/ordenes/${id}/pdf`, { 
+          responseType: 'blob',
+          headers: { 'Accept': 'application/pdf' }
+      });
 
-  const handleDescargarPDF = async (id, numero_orden) => {
-    try {
-      const res = await axios.get(`${API_URL}/ordenes/${id}/pdf`, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const blob = new Blob([res.data], { type: 'application/pdf' });
+      const url = window.URL.createObjectURL(blob);
+      
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `${numero_orden}.pdf`);
+      link.download = `Orden_${numero_orden || 'S_N'}.pdf`;
       document.body.appendChild(link);
       link.click();
-      link.remove();
-    } catch (e) { alert("Error al generar PDF."); }
+      
+      // Limpieza
+      setTimeout(() => {
+          window.URL.revokeObjectURL(url);
+          link.remove();
+      }, 100);
+
+    } catch (e) { 
+      console.error("Error al descargar PDF:", e);
+      alert("Error al generar el PDF. Revisa la terminal del servidor."); 
+    }
+  };
+  const handlePagarRapido = async (id, metodo) => {
+    // Verificamos que el ID exista
+    if (!id) return;
+    
+    try {
+      // Enviamos el método en el cuerpo (body)
+      await axios.put(`${API_URL}/ordenes/${id}/pagar_saldo`, { metodo: metodo });
+      
+      // Recargamos los datos para ver el cambio de color de la tarjeta
+      await cargarDatos();
+    } catch (e) { 
+      console.error("Error en pago:", e);
+      alert("No se pudo registrar el pago."); 
+    }
+};
+
+const handleEliminar = async (id) => {
+    if (!id) return;
+    
+    if (window.confirm("¿Seguro que deseas ELIMINAR esta orden? No se puede deshacer.")) {
+      try {
+        await axios.delete(`${API_URL}/ordenes/${id}`);
+        await cargarDatos();
+      } catch (e) {
+        console.error("Error al eliminar:", e);
+        alert("Error al eliminar la orden de la base de datos.");
+      }
+    }
+};
+  const handleGuardar = async (datosForm) => {
+  // 1. Limpieza de datos (Aseguramos que los números sean números y no strings)
+  const payload = {
+    ...datosForm,
+    total: Number(datosForm.total) || 0,
+    abono_efectivo: Number(datosForm.abono_efectivo) || 0,
+    abono_transferencia: Number(datosForm.abono_transferencia) || 0,
+    // Aseguramos valores por defecto para que FastAPI no dé error 400
+    servicio: datosForm.servicio || "General",
+    ciudad: datosForm.ciudad || "Quito",
+    telefono: datosForm.telefono || "0900000000"
   };
 
-  const handleGuardar = async (datosForm) => {
-    try {
-      if (datosForm.id) {
-        await axios.put(`${API_URL}/ordenes/${datosForm.id}/update_data`, datosForm);
-      } else {
-        const res = await axios.post(`${API_URL}/ordenes`, datosForm);
-        if (res.data && window.confirm("¿Descargar comprobante?")) {
+  try {
+    if (payload.id) {
+      // Editar orden existente
+      await axios.put(`${API_URL}/ordenes/${payload.id}/update_data`, payload);
+    } else {
+      // Crear nueva orden
+      const res = await axios.post(`${API_URL}/ordenes`, payload);
+      
+      // Si el backend responde con la nueva orden, preguntamos por el PDF
+      if (res.data && res.data.id) {
+        if (window.confirm("✅ Orden guardada. ¿Deseas descargar el comprobante PDF?")) {
           handleDescargarPDF(res.data.id, res.data.numero_orden);
         }
       }
-      cargarDatos();
-      setShowForm(false);
-    } catch (e) { alert("Error al guardar."); }
-  };
-
-  const handlePagarRapido = async (id, metodo) => {
-    try {
-      await axios.put(`${API_URL}/ordenes/${id}/pagar_saldo`, { metodo });
-      cargarDatos();
-    } catch (e) { alert("Error en el pago."); }
-  };
-
-  const handleEliminar = async (id) => {
-    if (window.confirm("¿Anular definitivamente?")) {
-      await axios.delete(`${API_URL}/ordenes/${id}`);
-      cargarDatos();
     }
-  };
+    
+    // Refrescar la lista y cerrar modal
+    await cargarDatos();
+    setShowForm(false);
+    
+  } catch (e) {
+    console.error("Error detallado:", e.response?.data);
+    alert(`Error al guardar: ${e.response?.data?.detail || "Revisa la consola"}`);
+  }
+};
 
   const toggleOcultar = (id) => setOcultas(p => p.includes(id) ? p.filter(i => i !== id) : [...p, id]);
   const abrirEditar = (orden) => { setForm({ ...initialForm, ...orden }); setShowForm(true); };
@@ -219,7 +293,7 @@ function App() {
                       <div key={file.id} style={{ display: 'flex', justifyContent: 'space-between', color: '#94a3b8', fontSize: '11px', marginBottom: '5px', background: '#1e293b', padding: '5px', borderRadius: '4px', alignItems: 'center' }}>
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', width: '65%' }} title={file.nombre}>{file.nombre}</span>
                         <div style={{ display:'flex', gap:'5px' }}>
-                          <a href={`${API_URL}${file.url}`} target="_blank" rel="noreferrer" style={{ color: '#38bdf8' }}><Download size={14}/></a>
+                          <a href={`${file.url}`} target="_blank" rel="noreferrer" style={{ color: '#38bdf8' }}><Download size={14}/></a>
                           {user.role === 'admin' && (
                             <button onClick={() => handleDeleteFile(file.id)} style={{ background:'transparent', border:'none', color:'#ef4444', cursor:'pointer', padding:0 }}><Trash2 size={14}/></button>
                           )}
@@ -235,144 +309,48 @@ function App() {
         </div>
       )}
 
-      <nav style={{
-  ...styles.navbar, 
-  display: 'flex', 
-  justifyContent: 'space-between', 
-  alignItems: 'center', 
-  padding: '10px 25px', 
-  background: 'white', 
-  borderBottom: '1px solid #e2e8f0'
-}}>
-  {/* SECCIÓN IZQUIERDA: LOGO Y NUEVA ORDEN */}
-  <div style={{display:'flex', alignItems:'center', gap:'20px'}}>
-    <div style={{...styles.logo, fontSize: '22px', fontWeight: 'bold'}}>
-      Innova<span style={{color:'#38bdf8'}}>Pixel</span>
-    </div>
-    
-    {user.role === 'admin' && (
-      <button 
-        style={{
-          ...styles.menuActive, 
-          display: 'flex', 
-          alignItems: 'center', 
-          gap: '8px', 
-          background: '#22c55e', 
-          padding: '8px 16px', 
-          borderRadius: '8px',
-          color: 'white',
-          border: 'none',
-          fontWeight: 'bold',
-          cursor: 'pointer'
-        }} 
-        onClick={() => { setForm(initialForm); setShowForm(true); }}
-      >
-        <Plus size={18}/> NUEVA ORDEN
-      </button>
-    )}
-  </div>
+      <nav style={{ ...styles.navbar, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 25px', background: 'white', borderBottom: '1px solid #e2e8f0' }}>
+        <div style={{display:'flex', alignItems:'center', gap:'20px'}}>
+          <div style={{...styles.logo, fontSize: '22px', fontWeight: 'bold'}}>
+            Innova<span style={{color:'#38bdf8'}}>Pixel</span>
+          </div>
+          {user.role === 'admin' && (
+            <button style={{ ...styles.menuActive, display: 'flex', alignItems: 'center', gap: '8px', background: '#22c55e', padding: '8px 16px', borderRadius: '8px', color: 'white', border: 'none', fontWeight: 'bold', cursor: 'pointer' }} 
+              onClick={() => { setForm(initialForm); setShowForm(true); }}>
+              <Plus size={18}/> NUEVA ORDEN
+            </button>
+          )}
+        </div>
 
-  {/* SECCIÓN CENTRAL: BÚSQUEDA Y NAVEGACIÓN (ORDENES / FINANZAS) */}
-  <div style={{display:'flex', alignItems:'center', gap:'20px'}}>
-    <div style={{...styles.searchBox, display: 'flex', alignItems: 'center', background: '#f8fafc', padding: '6px 12px', borderRadius: '8px', border: '1px solid #e2e8f0'}}>
-      <Search size={16} color="#94a3b8" />
-      <input 
-        style={{...styles.searchInput, border: 'none', background: 'transparent', marginLeft: '8px', outline: 'none', width: '200px'}} 
-        placeholder="Buscar cliente o #..." 
-        value={busqueda} 
-        onChange={(e) => setBusqueda(e.target.value)} 
-      />
-    </div>
+        <div style={{display:'flex', alignItems:'center', gap:'20px'}}>
+          <div style={{...styles.searchBox, display: 'flex', alignItems: 'center', background: '#f8fafc', padding: '6px 12px', borderRadius: '8px', border: '1px solid #e2e8f0'}}>
+            <Search size={16} color="#94a3b8" />
+            <input style={{...styles.searchInput, border: 'none', background: 'transparent', marginLeft: '8px', outline: 'none', width: '200px'}} 
+              placeholder="Buscar cliente o #..." value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+          </div>
 
-    {/* BOTONES TIPO PILLS */}
-    <div style={{
-      display: 'flex', 
-      background: '#f1f5f9', 
-      padding: '4px', 
-      borderRadius: '10px', 
-      gap: '4px'
-    }}>
-      <button 
-        onClick={() => setTab('produccion')}
-        style={{
-          padding: '8px 20px',
-          borderRadius: '8px',
-          border: 'none',
-          fontSize: '13px',
-          fontWeight: 'bold',
-          cursor: 'pointer',
-          transition: 'all 0.2s',
-          background: tab === 'produccion' ? '#38bdf8' : 'transparent',
-          color: tab === 'produccion' ? 'white' : '#64748b',
-          boxShadow: tab === 'produccion' ? '0 2px 4px rgba(0,0,0,0.1)' : 'none'
-        }}
-      >
-        ORDENES
-      </button>
+          <div style={{ display: 'flex', background: '#f1f5f9', padding: '4px', borderRadius: '10px', gap: '4px' }}>
+            <button onClick={() => setTab('produccion')} style={{ padding: '8px 20px', borderRadius: '8px', border: 'none', fontSize: '13px', fontWeight: 'bold', cursor: 'pointer', transition: 'all 0.2s', background: tab === 'produccion' ? '#38bdf8' : 'transparent', color: tab === 'produccion' ? 'white' : '#64748b' }}>
+              ORDENES
+            </button>
+            {user.role === 'admin' && (
+              <button onClick={() => setTab('finanzas')} style={{ padding: '8px 20px', borderRadius: '8px', border: 'none', fontSize: '13px', fontWeight: 'bold', cursor: 'pointer', transition: 'all 0.2s', background: tab === 'finanzas' ? '#38bdf8' : 'transparent', color: tab === 'finanzas' ? 'white' : '#64748b' }}>
+                FINANZAS
+              </button>
+            )}
+          </div>
+        </div>
 
-      {user.role === 'admin' && (
-        <button 
-          onClick={() => setTab('finanzas')}
-          style={{
-            padding: '8px 20px',
-            borderRadius: '8px',
-            border: 'none',
-            fontSize: '13px',
-            fontWeight: 'bold',
-            cursor: 'pointer',
-            transition: 'all 0.2s',
-            background: tab === 'finanzas' ? '#38bdf8' : 'transparent',
-            color: tab === 'finanzas' ? 'white' : '#64748b',
-            boxShadow: tab === 'finanzas' ? '0 2px 4px rgba(0,0,0,0.1)' : 'none'
-          }}
-        >
-          FINANZAS
-        </button>
-      )}
-    </div>
-  </div>
-
-  {/* SECCIÓN DERECHA: INFO DE ROL Y SALIDA */}
-  <div style={{display:'flex', alignItems:'center', gap:'12px'}}>
-    <div style={{
-      display: 'flex',
-      alignItems: 'center',
-      gap: '6px',
-      padding: '6px 12px',
-      borderRadius: '8px',
-      border: '2px solid',
-      borderColor: user.role === 'admin' ? '#ef4444' : '#22c55e',
-      background: 'white',
-      color: '#000000', // TEXTO NEGRO
-      fontWeight: '900', // MÁXIMA NEGRITA
-      fontSize: '12px',
-      cursor: 'default',
-      letterSpacing: '0.5px'
-    }}>
-       {user.role === 'admin' ? <Shield size={14} color="#ef4444"/> : <HardHat size={14} color="#22c55e"/>} 
-       {user.role.toUpperCase()}
-    </div>
-    
-    <button 
-      style={{
-        padding: '6px 12px',
-        borderRadius: '8px',
-        border: '1px solid #cbd5e1',
-        background: 'white',
-        color: '#64748b',
-        fontSize: '12px',
-        fontWeight: 'bold',
-        cursor: 'pointer',
-        transition: 'all 0.2s'
-      }} 
-      onMouseOver={(e) => e.target.style.background = '#fef2f2'}
-      onMouseOut={(e) => e.target.style.background = 'white'}
-      onClick={() => setUser(null)}
-    >
-      SALIR
-    </button>
-  </div>
-</nav>
+        <div style={{display:'flex', alignItems:'center', gap:'12px'}}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '8px', border: '2px solid', borderColor: user.role === 'admin' ? '#ef4444' : '#22c55e', background: 'white', color: '#000000', fontWeight: '900', fontSize: '12px', cursor: 'default' }}>
+             {user.role === 'admin' ? <Shield size={14} color="#ef4444"/> : <HardHat size={14} color="#22c55e"/>} 
+             {user.role.toUpperCase()}
+          </div>
+          <button style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white', color: '#64748b', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer' }} onClick={() => setUser(null)}>
+            SALIR
+          </button>
+        </div>
+      </nav>
 
       <div className="workspace">
         {tab === 'finanzas' && user.role === 'admin' ? (

@@ -1,6 +1,6 @@
 fastapi
 uvicorn
-supabase==1.2.0
+supabase
 python-dotenv
 fpdf
 python-multipart
